@@ -367,28 +367,54 @@ function openSaved(h) {
     : "저장된 해설을 불러왔습니다. API는 호출하지 않았습니다.");
   window.scrollTo({ top: $("#sheet").offsetTop - 12 });
 }
+// Saved analyses, grouped by language into folds. Which folds are open is remembered per tab;
+// with nothing remembered, only the language of the most recent save starts open.
 async function renderHistory() {
   const ul = $("#hist");
   try { history = (await listSongs()).filter((h) => (h.kind === "bible") === (mode === "bible")); } catch { history = []; }
   ul.replaceChildren();
   $("#histCount").textContent = history.length ? `${history.length}${MODES[mode].unit}` : "";
   if (!history.length) { ul.append(el("li", "empty", MODES[mode].listEmpty)); return; }
-  history.forEach((h) => {
-    const li = el("li"); const b = el("button", "open"); b.type = "button";
-    const leftH = missingIds(h).length;
-    b.append(h.title || M(h.kind).noTitle, " ", el("small", null, (h.artist ? h.artist + " · " : "") + h.lang.toUpperCase()));
-    if (leftH) b.append(" ", el("small", "partial", `· ${leftH}${M(h.kind).unitLine} 남음`));
-    b.onclick = () => openSaved(h);
-    const x = el("button", "x", "×"); x.type = "button"; x.setAttribute("aria-label", `${h.title || "제목 없음"} 해설 삭제`);
-    // Two-tap delete: first tap arms, second tap deletes (no confirm() in a PWA we can rely on).
-    x.onclick = async () => {
-      if (x.dataset.armed !== "1") { x.dataset.armed = "1"; x.textContent = "삭제?"; return; }
-      try { await deleteSong(h.key); setStatus(`‘${h.title || "제목 없음"}’ 해설을 삭제했습니다.`); }
-      catch { setStatus("삭제하지 못했습니다.", true); }
-      renderHistory();
-    };
-    li.append(b, x); ul.append(li);
-  });
+
+  const open = store.get("ln.histOpen", {});
+  const groups = Object.keys(LANG_KO).map((lang) => [lang, history.filter((h) => h.lang === lang)]).filter(([, hs]) => hs.length);
+  const newest = history[0].lang;
+  for (const [lang, hs] of groups) {
+    const key = mode + ":" + lang;
+    const li = el("li", "hist-group");
+    const det = el("details");
+    det.open = open[key] ?? lang === newest;
+    const sum = el("summary");
+    // Remember only what the reader toggles (setting .open above also fires "toggle").
+    sum.addEventListener("click", () => setTimeout(() => { const o = store.get("ln.histOpen", {}); o[key] = det.open; store.set("ln.histOpen", o); }));
+    const partial = hs.filter((h) => missingIds(h).length).length;
+    sum.append(el("span", "g-name", LANG_KO[lang]), el("small", null, `${hs.length}${MODES[mode].unit}`));
+    if (partial) sum.append(el("small", "partial", `· ${partial}개 분석 중단`));
+    const list = el("ul", "hist");
+    hs.forEach((h) => list.append(historyItem(h)));
+    det.append(sum, list);
+    li.append(det);
+    ul.append(li);
+  }
+}
+
+function historyItem(h) {
+  const li = el("li"); const b = el("button", "open"); b.type = "button";
+  const leftH = missingIds(h).length;
+  b.append(h.title || M(h.kind).noTitle);
+  if (h.artist) b.append(" ", el("small", null, h.artist));
+  if (leftH) b.append(" ", el("small", "partial", `· ${leftH}${M(h.kind).unitLine} 남음`));
+  b.onclick = () => openSaved(h);
+  const x = el("button", "x", "×"); x.type = "button"; x.setAttribute("aria-label", `${h.title || "제목 없음"} 해설 삭제`);
+  // Two-tap delete: first tap arms, second tap deletes (no confirm() in a PWA we can rely on).
+  x.onclick = async () => {
+    if (x.dataset.armed !== "1") { x.dataset.armed = "1"; x.textContent = "삭제?"; return; }
+    try { await deleteSong(h.key); setStatus(`‘${h.title || "제목 없음"}’ 해설을 삭제했습니다.`); }
+    catch { setStatus("삭제하지 못했습니다.", true); }
+    renderHistory();
+  };
+  li.append(b, x);
+  return li;
 }
 async function saveHistory(song) {
   if (!song || song.example) return;
