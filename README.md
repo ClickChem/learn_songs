@@ -21,6 +21,18 @@ Anthropic API 키로 동작하고, 안드로이드 휴대폰에 앱처럼 설치
 2. 메뉴(⋮) → **앱 설치** 또는 **홈 화면에 추가** 를 누릅니다.
 3. 앱을 열고 오른쪽 위 **설정 · API 키** 에 키를 넣고 저장합니다.
 
+## GitHub에 해설 저장 (선택)
+해설과 단어장은 기본으로 그 기기의 브라우저에만 저장됩니다. 비공개 GitHub 저장소를 연결하면 그곳에도 저장되어 기기를 바꾸거나 여러 기기에서 같은 해설을 볼 수 있습니다.
+
+1. **비공개** 저장소를 하나 만듭니다 (예: `learn_songs-data`). 해설에는 가사·성경 본문 전문이 들어 있으므로, 앱은 공개 저장소에는 저장하지 않습니다. 이 앱 코드 저장소(`learn_songs`)에 저장하면 안 됩니다.
+2. GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token
+   - Repository access: **Only select repositories** → 방금 만든 저장소만 선택
+   - Permissions → Repository permissions → **Contents: Read and write**
+   - 만료일은 원하는 대로 (만료되면 새 토큰을 넣으면 됩니다)
+3. 앱의 **설정 · API 키** → "GitHub에 해설 저장"에 `owner/저장소이름`과 토큰을 넣고 **연결 확인**을 누릅니다. 처음 연결할 때 그 기기의 해설과 단어장이 올라갑니다.
+
+저장소 구조: `songs/<키>.json`(해설 하나당 파일 하나), `wordbook.json`. 분석 도중의 진행분은 기기에만 저장되고, 분석이 끝나거나 멈출 때 한 번 커밋됩니다. 앱을 열 때와 화면으로 돌아올 때, **동기화** 버튼을 누를 때 GitHub와 맞춥니다. 한 기기에서 지운 해설은 다른 기기에서도 지워집니다.
+
 ## 로컬에서 실행
 ```bash
 npm install

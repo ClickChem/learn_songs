@@ -174,3 +174,9 @@ footer.note { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); max-w
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); padding: 0; width: min(480px, calc(100vw - 32px)); }
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .settings { display: flex; flex-direction: column; gap: 16px; padding: 18px; }
+fieldset.gh { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+fieldset.gh legend { padding: 0 4px; }
+.sync-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sync { color: var(--muted); font-size: 12.5px; font-family: var(--font-mix); }
+.sync.err { color: var(--accent); }
+

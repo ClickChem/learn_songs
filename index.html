@@ -69,6 +69,7 @@
       </section>
       <section class="box" aria-labelledby="hiH">
         <div class="box-head"><h2 id="hiH">저장된 해설</h2><small class="hint" id="histCount"></small></div>
+        <div class="sync-row"><small class="sync" id="syncState" hidden></small><button class="btn small" type="button" id="syncNow" title="GitHub와 지금 동기화">동기화</button></div>
         <ul class="hist" id="hist"></ul>
       </section>
     </aside>
@@ -89,6 +90,15 @@
         <input type="password" id="apiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
         <p class="hint">platform.claude.com의 Console에서 발급합니다. 키는 이 기기의 브라우저 저장소에만 저장되고, api.anthropic.com 외에는 보내지 않습니다. 사용량은 API 계정에 과금됩니다.</p>
       </div>
+      <fieldset class="field gh">
+        <legend class="label">GitHub에 해설 저장 (선택)</legend>
+        <label class="label" for="ghRepo">비공개 저장소</label>
+        <input type="text" id="ghRepo" autocomplete="off" spellcheck="false" placeholder="ClickChem/learn_songs-data">
+        <label class="label" for="ghToken">GitHub 토큰 (fine-grained)</label>
+        <input type="password" id="ghToken" autocomplete="off" spellcheck="false" placeholder="github_pat_...">
+        <p class="hint">그 저장소 하나에만 Contents 읽기·쓰기 권한을 준 토큰을 쓰세요. 토큰은 이 기기에만 저장되고 api.github.com 외에는 보내지 않습니다. 공개 저장소는 가사·성경 본문이 공개되므로 거부합니다.</p>
+        <div class="actions"><button class="btn small" type="button" id="ghCheck">연결 확인</button><span class="hint" id="ghCheckResult"></span></div>
+      </fieldset>
       <div class="field">
         <label class="label" for="model">모델</label>
         <select id="model">

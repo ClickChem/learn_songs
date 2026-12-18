@@ -4,6 +4,7 @@ import { parseVerses } from "./bible.js";
 import { crossCheck } from "./stresscheck.js";
 import { stripSectionLabels, stripJunk } from "./lyrics.js";
 import { lyricsKey, getSong, putSong, deleteSong, listSongs, requestPersist, migrateFromLocalStorage } from "./db.js";
+import { createSync } from "./github.js";
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -19,7 +20,8 @@ let current = null;      // { lang, title, artist, raw[], lines{uniqueIdx: data}
 let ctrl = null, stopped = false;
 let wordbook = store.get("ln.wordbook", []);
 let history = [];  // saved analyses, loaded from IndexedDB
-let settings = { apiKey: "", model: "claude-opus-5-5", stressCheck: true, ...store.get("ln.settings", {}) };
+let settings = { apiKey: "", model: "claude-opus-5-5", stressCheck: true, ghRepo: "", ghToken: "", ...store.get("ln.settings", {}) };
+let gh = createSync({ repo: settings.ghRepo, token: settings.ghToken });   // null when GitHub saving is off
 let mode = store.get("ln.mode", "song") === "bible" ? "bible" : "song";   // which tab is open
 const lastView = { song: null, bible: null };                              // what each tab last showed
 
@@ -244,7 +246,7 @@ function render() {
         if ((current[field] || "") === (v === empty ? "" : v)) return;
         current[field] = v === empty ? "" : v;
         current.titleGuessed = false;
-        if (current.key && Object.keys(current.lines).length) saveHistory(current);
+        if (current.key && Object.keys(current.lines).length) saveHistory(current, { push: true });
         render();
       });
     }
@@ -336,7 +338,7 @@ function wordCard(w, lang) {
     const i = wordbook.findIndex((x) => x.k === k);
     if (i >= 0) wordbook.splice(i, 1);
     else wordbook.unshift({ k, lang, word: w.lemma || w.word, reading: w.reading || "", meaning: w.meaning || "", song: current?.example ? "" : (current?.title || "") });
-    store.set("ln.wordbook", wordbook); sync(); renderWordbook();
+    wordbookChanged(); sync(); renderWordbook();
   };
   c.append(b);
   return c;
@@ -354,7 +356,7 @@ function renderWordbook() {
     t.append(" — " + w.meaning);
     if (w.song) t.append(" ", el("small", null, "· " + w.song));
     const x = el("button", "x", "×"); x.type = "button"; x.setAttribute("aria-label", "단어 삭제");
-    x.onclick = () => { wordbook.splice(i, 1); store.set("ln.wordbook", wordbook); renderWordbook(); render(); };
+    x.onclick = () => { wordbook.splice(i, 1); wordbookChanged(); renderWordbook(); render(); };
     li.append(t, x); ul.append(li);
   });
 }
@@ -412,18 +414,111 @@ function historyItem(h) {
     try { await deleteSong(h.key); setStatus(`‘${h.title || "제목 없음"}’ 해설을 삭제했습니다.`); }
     catch { setStatus("삭제하지 못했습니다.", true); }
     renderHistory();
+    if (gh && h.remoteSha) {
+      try { await gh.deleteSong(h.key, h.remoteSha, h.title); setSync("GitHub에서도 삭제했습니다."); }
+      catch (e) { setSync("GitHub에서 삭제하지 못했습니다: " + e.message, true); }
+    }
   };
   li.append(b, x);
   return li;
 }
-async function saveHistory(song) {
+// Saves to this device every time; with { push: true } also to GitHub (when set up). Progress
+// saved mid-run stays local and is marked unsynced, so a run makes one commit, not one per batch.
+async function saveHistory(song, { push = false } = {}) {
   if (!song || song.example) return;
   const entry = clone(song);
   delete entry.lineErrors; delete entry.overviewError; delete entry.overviewOpen;
   entry.savedAt = Date.now();
+  if (gh) entry.dirty = true;
   try { await putSong(entry); }
   catch { setStatus("해설을 이 기기에 저장하지 못했습니다. 저장 공간을 확인해 주세요.", true); return; }
   renderHistory();
+  if (push && gh) await pushSong(entry, song);
+}
+
+// The object written to GitHub: the saved entry without this device's sync bookkeeping.
+const forRemote = (e) => { const o = clone(e); delete o.remoteSha; delete o.dirty; return o; };
+
+async function pushSong(entry, live) {
+  try {
+    const sha = await gh.putSong(forRemote(entry), entry.remoteSha);
+    entry.remoteSha = sha; entry.dirty = false;
+    if (live) live.remoteSha = sha;
+    await putSong(entry);
+    setSync(`GitHub에 저장됨 · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}`);
+  } catch (e) {
+    setSync("GitHub 저장 실패: " + e.message + " (이 기기에는 저장되어 있고, 다음 동기화 때 다시 올립니다.)", true);
+  }
+}
+
+// Two-way sync with the repository: new or changed files come down, unsynced local entries go
+// up, and an entry that was synced before but is gone from GitHub was deleted on another device.
+let syncing = null;
+async function syncAll() {
+  if (!gh) return;
+  if (syncing) return syncing;
+  syncing = (async () => {
+    setSync("GitHub와 동기화하는 중…");
+    try {
+      const remote = await gh.listSongs();
+      const local = new Map((await listSongs()).map((e) => [e.key, e]));
+      let down = 0, up = 0, gone = 0;
+      for (const [key, sha] of remote) {
+        const l = local.get(key);
+        if (l && (l.remoteSha === sha || l.dirty)) continue;        // up to date, or local edits win
+        const f = await gh.getSong(key);
+        if (f) { await putSong({ ...f.data, remoteSha: f.sha, dirty: false }); down++; }
+      }
+      for (const [key, e] of local) {
+        if (remote.has(key) && !e.dirty) continue;
+        if (!remote.has(key) && e.remoteSha && !e.dirty) { await deleteSong(key); gone++; continue; }
+        await pushSong(e); up++;
+      }
+      await syncWordbook();
+      await renderHistory();
+      if (current && !current.example) {   // refresh the open analysis if another device changed it
+        const fresh = await getSong(current.key).catch(() => null);
+        if (fresh && fresh.savedAt !== current.savedAt && !ctrl) { current = fresh; lastView[mode] = current; render(); }
+      }
+      const parts = [down && `${down}개 받음`, up && `${up}개 올림`, gone && `${gone}개 삭제 반영`].filter(Boolean);
+      setSync(`GitHub 동기화됨${parts.length ? " · " + parts.join(", ") : ""} · ${new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}`);
+    } catch (e) {
+      setSync("GitHub 동기화 실패: " + e.message, true);
+    } finally {
+      syncing = null;
+    }
+  })();
+  return syncing;
+}
+
+// Word book: whichever side changed last wins.
+async function syncWordbook() {
+  const localAt = store.get("ln.wordbookAt", 0);
+  const remote = await gh.getWordbook();
+  if (remote && (remote.data.updatedAt || 0) > localAt) {
+    wordbook = Array.isArray(remote.data.items) ? remote.data.items : [];
+    store.set("ln.wordbook", wordbook); store.set("ln.wordbookAt", remote.data.updatedAt); store.set("ln.wordbookSha", remote.sha);
+    renderWordbook(); render();
+  } else if ((!remote && wordbook.length) || (remote && (remote.data.updatedAt || 0) < localAt)) {
+    const sha = await gh.putWordbook({ updatedAt: localAt || Date.now(), items: wordbook }, remote?.sha);
+    store.set("ln.wordbookSha", sha);
+  }
+}
+let wbTimer = null;
+function wordbookChanged() {
+  store.set("ln.wordbook", wordbook); store.set("ln.wordbookAt", Date.now());
+  if (!gh) return;
+  clearTimeout(wbTimer);   // a burst of stars becomes one commit
+  wbTimer = setTimeout(async () => {
+    try {
+      const sha = await gh.putWordbook({ updatedAt: store.get("ln.wordbookAt", Date.now()), items: wordbook }, store.get("ln.wordbookSha", undefined));
+      store.set("ln.wordbookSha", sha);
+    } catch (e) { setSync("단어장을 GitHub에 올리지 못했습니다: " + e.message, true); }
+  }, 4000);
+}
+function setSync(text, err) {
+  const s = $("#syncState");
+  s.hidden = !text; s.textContent = text || ""; s.classList.toggle("err", !!err);
 }
 function showDup(saved, rerun) {
   const box = $("#dupNotice");
@@ -592,7 +687,7 @@ async function runAnalysis(song, { removed = [], resumed = false } = {}) {
   await ovP;
   $("#go").disabled = false; $("#stop").hidden = true; ctrl = null;
   const left = missingIds(song).length;
-  if (song.key) saveHistory(song);
+  if (song.key) await saveHistory(song, { push: true });
   if (current === song) render();
   if (left) {
     const why = stopped ? "멈췄습니다." : failed ? "일부가 실패했습니다." : "분석이 끝나지 않았습니다.";
@@ -615,6 +710,8 @@ async function runAnalysis(song, { removed = [], resumed = false } = {}) {
 // ---------- Settings ----------
 const dlg = $("#settings");
 function openSettings() {
+  $("#ghRepo").value = settings.ghRepo;
+  $("#ghToken").value = settings.ghToken;
   $("#apiKey").value = settings.apiKey;
   $("#model").value = settings.model;
   $("#stressCheck").checked = settings.stressCheck;
@@ -622,9 +719,11 @@ function openSettings() {
 }
 $("#settingsForm").addEventListener("submit", (e) => {
   if (e.submitter?.value !== "save") return;
-  settings = { apiKey: $("#apiKey").value.trim(), model: $("#model").value, stressCheck: $("#stressCheck").checked };
+  settings = { apiKey: $("#apiKey").value.trim(), model: $("#model").value, stressCheck: $("#stressCheck").checked,
+    ghRepo: $("#ghRepo").value.trim(), ghToken: $("#ghToken").value.trim() };
   store.set("ln.settings", settings);
   setStatus(settings.apiKey ? "설정을 저장했습니다." : "API 키가 비어 있습니다.", !settings.apiKey);
+  connectGitHub();
 });
 $("#clearKey").onclick = () => {
   settings = { ...settings, apiKey: "" };
@@ -633,6 +732,28 @@ $("#clearKey").onclick = () => {
   setStatus("API 키를 이 기기에서 삭제했습니다.");
 };
 $("#openSettings").onclick = openSettings;
+
+// Turns GitHub saving on or off from the settings. Before the first sync it checks that the
+// repository is reachable, writable and private; the first sync also uploads what this device has.
+async function connectGitHub() {
+  const next = createSync({ repo: settings.ghRepo, token: settings.ghToken });
+  if (!next) { gh = null; setSync(settings.ghRepo || settings.ghToken ? "GitHub 저장소 이름(owner/repo)과 토큰을 모두 넣어야 동기화됩니다." : "", !!(settings.ghRepo || settings.ghToken)); return false; }
+  setSync("GitHub 저장소를 확인하는 중…");
+  try { await next.check(); }
+  catch (e) { gh = null; setSync("GitHub 연결 안 됨: " + e.message, true); return false; }
+  gh = next;
+  await syncAll();
+  return true;
+}
+$("#ghCheck").onclick = async () => {
+  settings = { ...settings, ghRepo: $("#ghRepo").value.trim(), ghToken: $("#ghToken").value.trim() };
+  store.set("ln.settings", settings);
+  $("#ghCheckResult").textContent = "확인하는 중…";
+  const ok = await connectGitHub();
+  $("#ghCheckResult").textContent = ok ? "연결됐습니다. 이 기기의 해설도 함께 올렸습니다." : $("#syncState").textContent;
+};
+$("#syncNow").onclick = () => (gh ? syncAll() : openSettings());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && gh && !ctrl) syncAll(); });
 
 // ---------- Wire up ----------
 document.querySelectorAll("#langSeg button").forEach((b) => (b.onclick = () => setLang(b.dataset.lang)));
@@ -677,7 +798,7 @@ $("#copyWb").onclick = async () => {
 
 setMode(mode, { initial: true });
 renderWordbook(); updateSearch();
-migrateFromLocalStorage().catch(() => {}).finally(renderHistory);
+migrateFromLocalStorage().catch(() => {}).finally(async () => { await renderHistory(); if (gh) syncAll(); });
 requestPersist();
 setStatus(settings.apiKey ? `러시아어 예시입니다. ${mode === "bible" ? "구절" : "가사"}을 붙여넣고 ‘분석하기’를 누르세요.` : "처음이라면 오른쪽 위 ‘설정 · API 키’에서 키를 입력하세요.");
 
