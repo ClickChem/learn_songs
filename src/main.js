@@ -149,6 +149,24 @@ function uniqueLines(raw) {
   return { uniq, idx };
 }
 
+// A yellow "확인 필요" box the reader can close with a tap once they have checked it. Closing is
+// remembered with the analysis (saved locally; it reaches GitHub on the next sync, not as its own commit).
+function dismissible(d, flag) {
+  const box = el("div", "unsure closable");
+  box.title = "눌러서 닫기";
+  box.setAttribute("role", "button");
+  box.tabIndex = 0;
+  box.append(el("span", "close-x", "×"));
+  const close = () => {
+    d[flag] = true;
+    if (current && !current.example && current.key) saveHistory(current);
+    render();
+  };
+  box.addEventListener("click", close);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); close(); } });
+  return box;
+}
+
 // One lyric line. A line already explained earlier shows only text and translation.
 function lineRow(u, label, uniq, lang, seenAt) {
   const d = current.lines[u];
@@ -156,7 +174,7 @@ function lineRow(u, label, uniq, lang, seenAt) {
   row.append(el("div", "ln-no", label));
   const body = el("div", "ln-body");
   const orig = el("div", "orig " + lang);
-  if (d && lang === "ru" && d.stressed) orig.append(stressedLineNodes(d.stressed, seenAt == null ? d.check?.diffs : null));
+  if (d && lang === "ru" && d.stressed) orig.append(stressedLineNodes(d.stressed, seenAt == null && !d.checkClosed ? d.check?.diffs : null));
   else if (d && RUBY_LANGS.has(lang)) orig.append(rubyNodes(d.ruby, uniq[u]));
   else orig.append(uniq[u]);
   body.append(orig);
@@ -181,8 +199,8 @@ function lineRow(u, label, uniq, lang, seenAt) {
     q.append(lang === "ru" ? stressNodes(g.explain || "") : (g.explain || ""));
     gb.append(b, q); detail.append(gb);
   });
-  if (d.check?.diffs?.length) {
-    const box = el("div", "unsure");
+  if (d.check?.diffs?.length && !d.checkClosed) {
+    const box = dismissible(d, "checkClosed");
     box.append(el("b", null, "강세 확인 필요 "), "Claude와 사전 모델의 강세가 다릅니다. 사전에서 확인하세요.");
     const ul = el("ul", "check-list");
     d.check.diffs.forEach((x) => {
@@ -194,7 +212,11 @@ function lineRow(u, label, uniq, lang, seenAt) {
     box.append(ul);
     detail.append(box);
   }
-  if (d.unsure?.length) detail.append(el("div", "unsure", "확인 필요: " + d.unsure.join(" / ")));
+  if (d.unsure?.length && !d.unsureClosed) {
+    const box = dismissible(d, "unsureClosed");
+    box.append("확인 필요: " + d.unsure.join(" / "));
+    detail.append(box);
+  }
   if (detail.childElementCount) body.append(detail);
   return row;
 }

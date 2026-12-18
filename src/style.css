@@ -179,4 +179,7 @@ fieldset.gh legend { padding: 0 4px; }
 .sync-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sync { color: var(--muted); font-size: 12.5px; font-family: var(--font-mix); }
 .sync.err { color: var(--accent); }
+.unsure.closable { position: relative; cursor: pointer; padding-right: 30px; }
+.unsure.closable .close-x { position: absolute; top: 4px; right: 8px; font-size: 16px; line-height: 1; opacity: .7; }
+.unsure.closable:hover .close-x, .unsure.closable:focus-visible .close-x { opacity: 1; }
 
